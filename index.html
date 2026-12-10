@@ -1,0 +1,194 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Arena</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#151d32;--line:#293653;--text:#eef3ff;--muted:#9ba9c4;--accent:#8b7cff;--green:#57d6a0}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at top,#20294a,#0b1020 55%);color:var(--text);font:15px system-ui,sans-serif;min-height:100vh}
+main{max-width:1000px;margin:auto;padding:28px 17px 60px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:25px}
+.logo{font-size:25px;font-weight:800;letter-spacing:-1px}
+.logo span{color:var(--accent)}
+.status{font-size:12px;color:var(--muted)}
+h2{font-size:17px;margin:0 0 12px}
+.panel{background:#151d32eF;border:1px solid var(--line);border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 12px 35px #0002}
+input,textarea{width:100%;background:#0d1426;border:1px solid var(--line);border-radius:11px;padding:13px;color:var(--text);font:inherit;outline:none}
+textarea{min-height:125px;resize:vertical}
+input:focus,textarea:focus{border-color:var(--accent)}
+button{border:0;border-radius:11px;padding:12px 17px;background:var(--accent);color:white;font-weight:700;font-size:14px;cursor:pointer}
+button:disabled{opacity:.45;cursor:wait}
+.secondary{background:#26324e}
+.row{display:flex;gap:9px;align-items:center}
+.row input{flex:1;min-width:0}
+.small{font-size:12px;color:var(--muted);line-height:1.5}
+.models{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
+.model{background:#0e172b;border:1px solid var(--line);border-radius:12px;padding:13px;display:flex;gap:10px;align-items:flex-start}
+.model input{width:auto;margin-top:4px;accent-color:var(--accent)}
+.model strong{display:block;font-size:14px}
+.model small{color:var(--muted)}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+#results{display:grid;gap:12px}
+.answer{background:#0e172b;border:1px solid var(--line);border-radius:13px;padding:15px;overflow-wrap:anywhere}
+.answer h3{margin:0 0 9px;font-size:15px}
+.answer p{white-space:pre-wrap;line-height:1.6;margin:0}
+.final{border-color:#6557c9;background:#171b39}
+.tag{font-size:11px;color:var(--green);margin-left:7px}
+#error{color:#ff9b9b;white-space:pre-wrap}
+.hidden{display:none}
+footer{color:var(--muted);font-size:12px;text-align:center;margin-top:25px}
+@media(max-width:550px){main{padding:18px 12px 40px}.panel{padding:14px}.row{flex-direction:column;align-items:stretch}.row button{width:100%}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="logo">AI <span>ARENA</span></div>
+  <div class="status" id="status">Не подключено</div>
+</header>
+
+<section class="panel">
+  <h2>Подключение сервера</h2>
+  <div class="row">
+    <input id="server" placeholder="Адрес Cloudflare Worker">
+    <button id="connect">Подключить</button>
+  </div>
+  <p class="small">Вставь адрес своего Worker. Например: https://имя.workers.dev</p>
+</section>
+
+<section class="panel">
+  <h2>Твой запрос</h2>
+  <textarea id="prompt" placeholder="Напиши вопрос или задачу. AI Arena отправит её выбранным моделям..."></textarea>
+  <div class="actions">
+    <button id="run">Запустить сравнение</button>
+    <button class="secondary" id="selectAll">Выбрать все</button>
+    <button class="secondary" id="clear">Снять выбор</button>
+  </div>
+  <p class="small">Claude и платные модели не должны добавляться в список сервера. Если бесплатный лимит исчерпан, модель будет пропущена.</p>
+</section>
+
+<section class="panel">
+  <h2>Модели</h2>
+  <div id="models" class="models"><p class="small">Сначала подключи сервер.</p></div>
+</section>
+
+<section class="panel">
+  <h2>Результаты</h2>
+  <div id="error"></div>
+  <div id="results"></div>
+</section>
+
+<footer>AI Arena · Автоматическое сравнение ответов ИИ</footer>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+let availableModels=[];
+
+function serverUrl(){
+  return $("server").value.trim().replace(/\/+$/,"");
+}
+function showStatus(text){$("status").textContent=text}
+function addAnswer(title,content,final=false){
+  const card=document.createElement("article");
+  card.className="answer"+(final?" final":"");
+  const heading=document.createElement("h3");
+  heading.textContent=title;
+  const p=document.createElement("p");
+  p.textContent=content;
+  card.append(heading,p);
+  $("results").append(card);
+}
+function selectedModels(){
+  return [...document.querySelectorAll(".model input:checked")].map(x=>x.value);
+}
+async function connect(){
+  const url=serverUrl();
+  if(!url){$("error").textContent="Укажи адрес сервера.";return}
+  $("error").textContent="";
+  showStatus("Подключение...");
+  try{
+    const response=await fetch(url+"/api/models");
+    if(!response.ok)throw new Error("Сервер ответил: "+response.status);
+    const data=await response.json();
+    if(!Array.isArray(data.models))throw new Error("Сервер вернул неверный список моделей.");
+    availableModels=data.models;
+    $("models").replaceChildren();
+    if(!availableModels.length){
+      $("models").textContent="На сервере пока нет настроенных бесплатных моделей.";
+    }
+    availableModels.forEach(model=>{
+      const label=document.createElement("label");
+      label.className="model";
+      const checkbox=document.createElement("input");
+      checkbox.type="checkbox";
+      checkbox.value=model.id;
+      checkbox.checked=true;
+      const info=document.createElement("div");
+      const name=document.createElement("strong");
+      name.textContent=model.name;
+      const desc=document.createElement("small");
+      desc.textContent=(model.provider||"")+(model.tags?.length?" · "+model.tags.join(", "):"");
+      info.append(name,desc);
+      label.append(checkbox,info);
+      $("models").append(label);
+    });
+    showStatus("Подключено · "+availableModels.length+" моделей");
+  }catch(e){
+    showStatus("Ошибка подключения");
+    $("error").textContent=e.message;
+  }
+}
+$("connect").addEventListener("click",connect);
+$("selectAll").addEventListener("click",()=>{
+  document.querySelectorAll(".model input").forEach(x=>x.checked=true);
+});
+$("clear").addEventListener("click",()=>{
+  document.querySelectorAll(".model input").forEach(x=>x.checked=false);
+});
+$("run").addEventListener("click",async()=>{
+  const prompt=$("prompt").value.trim();
+  const modelIds=selectedModels();
+  $("error").textContent="";
+  $("results").replaceChildren();
+  if(!serverUrl()){ $("error").textContent="Сначала подключи сервер.";return}
+  if(!prompt){$("error").textContent="Напиши запрос.";return}
+  if(!modelIds.length){$("error").textContent="Выбери хотя бы одну модель.";return}
+  $("run").disabled=true;
+  $("run").textContent="Модели работают...";
+  showStatus("Выполняется запрос...");
+  try{
+    const response=await fetch(serverUrl()+"/api/run",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({prompt,modelIds})
+    });
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.error||"Ошибка сервера: "+response.status);
+    (data.answers||[]).forEach(item=>{
+      addAnswer(item.name+" · "+item.status,item.text||item.error||"Нет ответа");
+    });
+    if(data.finalAnswer){
+      addAnswer("ИТОГОВЫЙ ОТВЕТ AI ARENA",data.finalAnswer,true);
+    }
+    if(data.notice){
+      const note=document.createElement("p");
+      note.className="small";
+      note.textContent=data.notice;
+      $("results").append(note);
+    }
+    showStatus("Готово");
+  }catch(e){
+    $("error").textContent=e.message;
+    showStatus("Ошибка");
+  }finally{
+    $("run").disabled=false;
+    $("run").textContent="Запустить сравнение";
+  }
+});
+</script>
+</body>
+</html>
